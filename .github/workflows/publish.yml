@@ -1,0 +1,104 @@
+name: Publish WASM Module
+
+on:
+  schedule:
+    # Refresh embedded OpenJDK + Node.js advisories nightly at 06:00 UTC
+    - cron: "0 6 * * *"
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-go@f111f3307d8850f501ac008e886eec1fd1932a34 # v5.3.0
+        with:
+          go-version: stable
+
+      - name: Install Trivy and download fresh vulnerability DB
+        run: |
+          set -euo pipefail
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+          trivy --version
+          trivy image --download-db-only --skip-version-check
+
+      - name: Generate fresh OpenJDK + Node.js advisory bundle
+        run: |
+          set -euo pipefail
+          go run ./cmd/gen-advisories \
+            --trivy-db "$HOME/.cache/trivy/db/trivy.db" \
+            --output internal/advisories/embedded/data.json.gz
+
+      - name: Run tests and build both WASM artifacts
+        run: |
+          set -euo pipefail
+          go test ./...
+          make build
+          (cd dist && sha256sum trivy-runtime-detector.wasm trivy-runtime-detector-analyzer.wasm > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Smoke test standalone WASM module against stock Trivy
+        run: |
+          set -euo pipefail
+          tmpd="$(mktemp -d)"
+          mkdir -p "$tmpd/opt/java/openjdk" "$tmpd/usr/local/include/node" "$tmpd/mod"
+          cp dist/trivy-runtime-detector.wasm "$tmpd/mod/"
+          printf 'IMPLEMENTOR="Amazon.com Inc."\nJAVA_RUNTIME_VERSION="17.0.13+11-LTS"\nJAVA_VERSION="17.0.13"\n' > "$tmpd/opt/java/openjdk/release"
+          printf '#define NODE_MAJOR_VERSION 22\n#define NODE_MINOR_VERSION 14\n#define NODE_PATCH_VERSION 0\n' > "$tmpd/usr/local/include/node/node_version.h"
+          trivy fs --skip-db-update --skip-java-db-update --skip-version-check --offline-scan \
+            --scanners vuln --format json --module-dir "$tmpd/mod" "$tmpd" > "$tmpd/report.json"
+          jq -e '[.Results[] | select(.Type == "jdk") | .Vulnerabilities[] | select(.VulnerabilityID == "CVE-2026-114938")] | length > 0' "$tmpd/report.json"
+          jq -e '[.Results[] | select(.Type == "node") | .Vulnerabilities[] | select(.VulnerabilityID == "CVE-2026-111497")] | length > 0' "$tmpd/report.json"
+          rm -rf "$tmpd"
+
+      - name: Install ORAS
+        uses: oras-project/setup-oras@v1
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Push WASM modules to GHCR
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          OWNER_LOWER="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          TAGS="latest"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAGS="${GITHUB_REF_NAME},latest"
+          fi
+          (
+            cd dist
+            for tag in ${TAGS//,/ }; do
+              oras push "ghcr.io/${OWNER_LOWER}/trivy-runtime-detector:${tag}" \
+                trivy-runtime-detector.wasm:application/vnd.module.wasm.content.layer.v1+wasm
+              oras push "ghcr.io/${OWNER_LOWER}/trivy-runtime-detector-analyzer:${tag}" \
+                trivy-runtime-detector-analyzer.wasm:application/vnd.module.wasm.content.layer.v1+wasm
+            done
+          )
+
+      - name: Publish GitHub Release on version tags
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/trivy-runtime-detector.wasm \
+            dist/trivy-runtime-detector-analyzer.wasm \
+            dist/SHA256SUMS \
+            --generate-notes \
+            || gh release upload "${GITHUB_REF_NAME}" \
+              dist/trivy-runtime-detector.wasm \
+              dist/trivy-runtime-detector-analyzer.wasm \
+              dist/SHA256SUMS \
+              --clobber
