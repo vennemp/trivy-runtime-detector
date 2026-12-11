@@ -1,23 +1,28 @@
 package parser
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
 
 func TestParseJDKRelease(t *testing.T) {
 	tests := []struct {
-		name    string
-		content string
-		wantVer string
-		wantImp string
-		wantErr bool
+		name        string
+		content     string
+		wantVer     string
+		wantImp     string
+		wantImpVer  string
+		wantModules []string
+		wantErr     bool
 	}{
 		{
-			name:    "corretto 17 with runtime build and LTS suffix",
-			content: "IMPLEMENTOR=\"Amazon.com Inc.\"\nJAVA_RUNTIME_VERSION=\"17.0.13+11-LTS\"\nJAVA_VERSION=\"17.0.13\"\n",
-			wantVer: "17.0.13+11",
-			wantImp: "Amazon.com Inc.",
+			name:        "corretto 17 with runtime build, implementor version, and modules",
+			content:     "IMPLEMENTOR=\"Amazon.com Inc.\"\nIMPLEMENTOR_VERSION=\"Corretto-17.0.13.11.1\"\nJAVA_RUNTIME_VERSION=\"17.0.13+11-LTS\"\nJAVA_VERSION=\"17.0.13\"\nMODULES=\"java.base java.logging java.net.http\"\n",
+			wantVer:     "17.0.13+11",
+			wantImp:     "Amazon.com Inc.",
+			wantImpVer:  "Corretto-17.0.13.11.1",
+			wantModules: []string{"java.base", "java.logging", "java.net.http"},
 		},
 		{
 			name:    "temurin 21 without runtime version",
@@ -80,6 +85,12 @@ func TestParseJDKRelease(t *testing.T) {
 			}
 			if tt.wantImp != "" && got.Implementor != tt.wantImp {
 				t.Errorf("implementor = %q, want %q", got.Implementor, tt.wantImp)
+			}
+			if tt.wantImpVer != "" && got.ImplementorVersion != tt.wantImpVer {
+				t.Errorf("implementor_version = %q, want %q", got.ImplementorVersion, tt.wantImpVer)
+			}
+			if tt.wantModules != nil && !slices.Equal(got.Modules, tt.wantModules) {
+				t.Errorf("modules = %v, want %v", got.Modules, tt.wantModules)
 			}
 		})
 	}

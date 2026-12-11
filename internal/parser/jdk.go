@@ -12,17 +12,21 @@ const maxReleaseFileBytes = 64 * 1024
 
 // JDKRelease holds normalized metadata parsed from a <JAVA_HOME>/release file.
 type JDKRelease struct {
-	Version        string `json:"version"`
-	JavaVersion    string `json:"java_version,omitempty"`
-	RuntimeVersion string `json:"runtime_version,omitempty"`
-	Implementor    string `json:"implementor,omitempty"`
+	Version            string   `json:"version"`
+	JavaVersion        string   `json:"java_version,omitempty"`
+	RuntimeVersion     string   `json:"runtime_version,omitempty"`
+	Implementor        string   `json:"implementor,omitempty"`
+	ImplementorVersion string   `json:"implementor_version,omitempty"`
+	Modules            []string `json:"modules,omitempty"`
 }
 
 // ParseJDKRelease parses a JDK <JAVA_HOME>/release metadata file.
 // Returns (nil, nil) if the file is not a JDK release file (missing JAVA_VERSION
-// or lacking a JDK metadata marker such as JAVA_RUNTIME_VERSION, IMPLEMENTOR, or MODULES).
+// or lacking a JDK metadata marker such as JAVA_RUNTIME_VERSION, IMPLEMENTOR,
+// IMPLEMENTOR_VERSION, or MODULES).
 func ParseJDKRelease(r io.Reader) (*JDKRelease, error) {
-	var javaVer, runtimeVer, implementor string
+	var javaVer, runtimeVer, implementor, implementorVer string
+	var modules []string
 	var hasMarker bool
 
 	limited := io.LimitReader(r, maxReleaseFileBytes)
@@ -47,9 +51,15 @@ func ParseJDKRelease(r io.Reader) (*JDKRelease, error) {
 			if v != "" {
 				hasMarker = true
 			}
+		case "IMPLEMENTOR_VERSION":
+			implementorVer = v
+			if v != "" {
+				hasMarker = true
+			}
 		case "MODULES":
 			if v != "" {
 				hasMarker = true
+				modules = strings.Fields(v)
 			}
 		}
 	}
@@ -66,10 +76,12 @@ func ParseJDKRelease(r io.Reader) (*JDKRelease, error) {
 	}
 
 	return &JDKRelease{
-		Version:        ver,
-		JavaVersion:    javaVer,
-		RuntimeVersion: runtimeVer,
-		Implementor:    implementor,
+		Version:            ver,
+		JavaVersion:        javaVer,
+		RuntimeVersion:     runtimeVer,
+		Implementor:        implementor,
+		ImplementorVersion: implementorVer,
+		Modules:            modules,
 	}, nil
 }
 

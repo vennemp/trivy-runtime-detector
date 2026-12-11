@@ -82,9 +82,10 @@ func main() {
 	defer db.Close()
 
 	bundle := advisories.Bundle{
-		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
-		JDKByMajor:  make(map[string][]advisories.JDKAdvisory),
-		Vulns:       make(map[string]advisories.VulnDetail),
+		GeneratedAt:     time.Now().UTC().Format(time.RFC3339),
+		JDKByMajor:      make(map[string][]advisories.JDKAdvisory),
+		CorrettoByMajor: make(map[string][]advisories.JDKAdvisory),
+		Vulns:           make(map[string]advisories.VulnDetail),
 	}
 	cveIDs := make(map[string]struct{})
 
@@ -179,6 +180,84 @@ func main() {
 				})
 				sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 				bundle.JDKByMajor[line.major] = list
+			}
+		}
+
+		// 1b. Read Amazon Corretto vendor advisories from Amazon Linux ALAS buckets
+		// (AL2023 preferred, supplemented with AL2 for older historical CVEs on 11/17).
+		correttoLines := []struct {
+			major string
+			pkg   string
+		}{
+			{"8", "java-1.8.0-amazon-corretto"},
+			{"11", "java-11-amazon-corretto"},
+			{"17", "java-17-amazon-corretto"},
+			{"21", "java-21-amazon-corretto"},
+			{"22", "java-22-amazon-corretto"},
+			{"23", "java-23-amazon-corretto"},
+			{"24", "java-24-amazon-corretto"},
+			{"25", "java-25-amazon-corretto"},
+			{"26", "java-26-amazon-corretto"},
+			{"27", "java-27-amazon-corretto"},
+		}
+		for _, line := range correttoLines {
+			byCVE := make(map[string]advisories.JDKAdvisory)
+			for _, osBucket := range []string{"amazon linux 2023", "amazon linux 2"} {
+				root := tx.Bucket([]byte(osBucket))
+				if root == nil {
+					continue
+				}
+				pkgBkt := root.Bucket([]byte(line.pkg))
+				if pkgBkt == nil {
+					continue
+				}
+				ds := readDS(osBucket)
+				if ds == nil {
+					ds = &advisories.DataSource{
+						ID:   "amazon",
+						Name: "Amazon Linux Security Center",
+						URL:  "https://alas.aws.amazon.com/",
+					}
+				}
+				_ = pkgBkt.ForEach(func(k, v []byte) error {
+					if len(v) == 0 {
+						return nil
+					}
+					cveID := string(k)
+					if _, exists := byCVE[cveID]; exists {
+						return nil
+					}
+					var raw rawDBAdvisory
+					if json.Unmarshal(v, &raw) != nil {
+						return nil
+					}
+					if raw.FixedVersion == "" {
+						return nil
+					}
+					cv, ok := matcher.ParseCorrettoRPMVersion(raw.FixedVersion)
+					if !ok {
+						return nil
+					}
+					fixed := cv.String()
+					byCVE[cveID] = advisories.JDKAdvisory{
+						ID:           cveID,
+						VendorIDs:    raw.VendorIDs,
+						Severity:     raw.Severity,
+						Status:       raw.Status,
+						FixedVersion: fixed,
+						DataSource:   ds,
+					}
+					cveIDs[cveID] = struct{}{}
+					return nil
+				})
+			}
+			if len(byCVE) > 0 {
+				list := make([]advisories.JDKAdvisory, 0, len(byCVE))
+				for _, adv := range byCVE {
+					list = append(list, adv)
+				}
+				sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+				bundle.CorrettoByMajor[line.major] = list
 			}
 		}
 
@@ -285,8 +364,12 @@ func main() {
 	for _, list := range bundle.JDKByMajor {
 		jdkTotal += len(list)
 	}
-	fmt.Printf("wrote %s (%d bytes gz / %d bytes json): %d OpenJDK advisories, %d Node.js advisories, %d CVE details\n",
-		*outputPath, gzBuf.Len(), len(jsonBytes), jdkTotal, len(bundle.Node), len(bundle.Vulns))
+	correttoTotal := 0
+	for _, list := range bundle.CorrettoByMajor {
+		correttoTotal += len(list)
+	}
+	fmt.Printf("wrote %s (%d bytes gz / %d bytes json): %d OpenJDK advisories, %d Corretto advisories, %d Node.js advisories, %d CVE details\n",
+		*outputPath, gzBuf.Len(), len(jsonBytes), jdkTotal, correttoTotal, len(bundle.Node), len(bundle.Vulns))
 }
 
 func forEachLangPrefix(tx *bolt.Tx, prefixStr, pkgName string, fn func(rootName, cveID string, raw rawDBAdvisory)) {

@@ -6,11 +6,12 @@ import "time"
 // PostScanner WASM module. It is regenerated nightly by GitHub Actions from
 // Trivy DB (OpenJDK / Debian fallback) and nodejs/security-wg (Node.js core).
 type Bundle struct {
-	GeneratedAt string                   `json:"generated_at"`
-	JDKByMajor  map[string][]JDKAdvisory `json:"jdk_by_major"`
-	JDKUpstream []JDKAdvisory            `json:"jdk_upstream,omitempty"`
-	Node        []NodeAdvisory           `json:"node"`
-	Vulns       map[string]VulnDetail    `json:"vulns"`
+	GeneratedAt     string                   `json:"generated_at"`
+	JDKByMajor      map[string][]JDKAdvisory `json:"jdk_by_major"`
+	CorrettoByMajor map[string][]JDKAdvisory `json:"corretto_by_major,omitempty"`
+	JDKUpstream     []JDKAdvisory            `json:"jdk_upstream,omitempty"`
+	Node            []NodeAdvisory           `json:"node"`
+	Vulns           map[string]VulnDetail    `json:"vulns"`
 }
 
 type DataSource struct {

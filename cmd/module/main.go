@@ -17,7 +17,7 @@ const (
 	// Non-colliding module name: avoids clashing with Trivy's built-in "jdk"
 	// or "node" analyzer names once upstream PRs #11678/#10951/#11646 merge.
 	moduleName    = "trivy-runtime-detector"
-	moduleVersion = 1
+	moduleVersion = 2
 	apiVersion    = 1
 
 	resourceTypeJDK  = "jdk-release"

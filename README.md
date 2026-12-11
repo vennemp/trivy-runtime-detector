@@ -34,9 +34,14 @@ trivy module install ghcr.io/vennemp/trivy-runtime-detector
 
 | Runtime | Detection Method | Emitted Target Type & PURL | Advisory Source |
 | :--- | :--- | :--- | :--- |
-| **OpenJDK / JRE** (Corretto, Temurin, Zulu, Liberica, `jlink`, copied runtimes) | `<JAVA_HOME>/release` (`JAVA_VERSION` + JDK metadata marker; JEP 322 & legacy `1.8.0_*` normalization) | `Type: jdk` · `pkg:generic/openjdk@<ver>` | Trivy DB (`openjdk::` when present, Debian Security Tracker `openjdk-{8,11,17,21,25}` fallback with JEP 322 `+build` comparison) |
+| **OpenJDK / JRE** (Corretto, Temurin, Zulu, Liberica, `jlink`, copied runtimes) | `<JAVA_HOME>/release` (`JAVA_VERSION`, `JAVA_RUNTIME_VERSION`, `IMPLEMENTOR`, `IMPLEMENTOR_VERSION`, `MODULES`; JEP 322 & legacy `1.8.0_*` normalization) | `Type: jdk` · `pkg:generic/openjdk@<ver>` | **Amazon Corretto:** exact `IMPLEMENTOR_VERSION` build/revision matching against Amazon Linux Security Center (ALAS `java-*-amazon-corretto` for majors 8, 11, 17, 21–27). **Other JDKs:** Trivy DB (`openjdk::` when present, Debian Security Tracker `openjdk-{8,11,17,21,25}` fallback with JEP 322 `+build` comparison). |
 | **Node.js (standard images)** | `include/node/node_version.h` (`NODE_MAJOR/MINOR/PATCH_VERSION`) | `Type: node` · `pkg:generic/node@<ver>` | [nodejs/security-wg](https://github.com/nodejs/security-wg) core index (`vuln/core/index.json`), hydrated with NVD CVSS/metadata from Trivy DB |
 | **Node.js (distroless / headerless)** | ELF `.rodata` inspector product string (`node.js/v<version>`) in `bin/node` / `bin/nodejs` (deduplicated against header when both exist) | `Type: node` · `pkg:generic/node@<ver>` | Same as above (Windows-only `win32` CVEs filtered for container scans) |
+
+### Accuracy Features
+
+- **Exact Corretto Vendor Revisions (`IMPLEMENTOR_VERSION`):** Amazon Corretto builds are matched directly against AWS ALAS `java-*-amazon-corretto` advisories across both classic (`Corretto-17.0.1.12.3`, `Corretto-8.452.09.2`) and Oct-2026+ (`Corretto-17.0.21.1.2`) version schemes, preventing false positives when a Corretto vendor revision backports a fix without bumping `JAVA_RUNTIME_VERSION`.
+- **`jlink` JPMS Module Scoping (`MODULES`):** When `<JAVA_HOME>/release` declares a `MODULES` list, CVEs whose Oracle advisory component maps unambiguously to omitted non-base JPMS modules (`2D`/`AWT`/`Swing`/`ImageIO`/`Sound` → `java.desktop`, `Lightweight HTTP Server` → `jdk.httpserver`, `JAXP` → `java.xml`, `JNDI` → `java.naming`, `RMI` → `java.rmi`, `JGSS`/`Kerberos` → `java.security.jgss`, `JDBC` → `java.sql`, `Javadoc` → `jdk.javadoc`, `Scripting` → `java.scripting`/`jdk.scripting.nashorn`) are excluded. Core/broad components (`Hotspot`, `Compiler`, `JSSE`, `Security`, `Networking`, `Libraries`, `Serialization`, etc.) and JDK 8 images without `MODULES` always fail open.
 
 ---
 

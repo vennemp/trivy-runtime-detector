@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -112,11 +113,14 @@ func PostScan(input []TrivyResult, bundle *advisories.Bundle) []TrivyResult {
 					continue
 				}
 				key := filePath + "@" + rel.Version
+				if rel.ImplementorVersion != "" {
+					key += "@" + rel.ImplementorVersion
+				}
 				if seenJDK[key] {
 					continue
 				}
 				seenJDK[key] = true
-				out = append(out, buildJDKResult(filePath, rel.Version, cr.Layer, bundle))
+				out = append(out, buildJDKResult(filePath, rel, cr.Layer, bundle))
 
 			case ResourceTypeNode:
 				var rt parser.NodeRuntime
@@ -156,18 +160,43 @@ func PostScan(input []TrivyResult, bundle *advisories.Bundle) []TrivyResult {
 	return out
 }
 
-func buildJDKResult(filePath, version string, layer TrivyLayer, bundle *advisories.Bundle) TrivyResult {
-	pkgID := "openjdk@" + version
-	ident := makePkgIdentifier("jdk", "openjdk", filePath, version)
+func buildJDKResult(filePath string, rel parser.JDKRelease, layer TrivyLayer, bundle *advisories.Bundle) TrivyResult {
+	installedVer := rel.Version
+	var advs []advisories.JDKAdvisory
+	var correttoVer CorrettoVersion
+	useCorretto := false
 
-	advs := bundle.JDKUpstream
-	if len(advs) == 0 {
-		advs = bundle.JDKByMajor[jdkMajorVersion(version)]
+	if cv, ok := ParseCorrettoRelease(rel); ok {
+		if cAdvs := bundle.CorrettoByMajor[strconv.Itoa(cv.Major)]; len(cAdvs) > 0 {
+			useCorretto = true
+			correttoVer = cv
+			installedVer = cv.String()
+			advs = cAdvs
+		}
 	}
+	if !useCorretto {
+		advs = bundle.JDKUpstream
+		if len(advs) == 0 {
+			advs = bundle.JDKByMajor[jdkMajorVersion(rel.Version)]
+		}
+	}
+
+	pkgID := "openjdk@" + installedVer
+	ident := makePkgIdentifier("jdk", "openjdk", filePath, installedVer)
 
 	var vulns []TrivyDetectedVulnerability
 	for _, adv := range advs {
-		if !IsJDKVulnerable(version, adv) {
+		var vulnerable bool
+		if useCorretto {
+			vulnerable = IsCorrettoVulnerable(correttoVer, adv)
+		} else {
+			vulnerable = IsJDKVulnerable(rel.Version, adv)
+		}
+		if !vulnerable {
+			continue
+		}
+		detail := bundle.Vulns[adv.ID]
+		if !JDKModulesMatch(rel.Modules, RequiredJDKModules(detail.Description)) {
 			continue
 		}
 		vulns = append(vulns, buildDetectedVuln(vulnParams{
@@ -177,13 +206,13 @@ func buildJDKResult(filePath, version string, layer TrivyLayer, bundle *advisori
 			pkgName:      "openjdk",
 			pkgPath:      filePath,
 			ident:        ident,
-			installedVer: version,
+			installedVer: installedVer,
 			fixedVer:     adv.FixedVersion,
 			advSeverity:  adv.Severity,
 			advStatus:    adv.Status,
 			layer:        layer,
 			dataSource:   adv.DataSource,
-		}, bundle.Vulns[adv.ID]))
+		}, detail))
 	}
 
 	return TrivyResult{
@@ -193,7 +222,7 @@ func buildJDKResult(filePath, version string, layer TrivyLayer, bundle *advisori
 		Packages: []TrivyPackage{{
 			ID:         pkgID,
 			Name:       "openjdk",
-			Version:    version,
+			Version:    installedVer,
 			FilePath:   filePath,
 			Layer:      layer,
 			Identifier: ident,
